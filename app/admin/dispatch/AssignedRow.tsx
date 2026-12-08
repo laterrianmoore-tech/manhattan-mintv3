@@ -141,6 +141,34 @@ export default function AssignedRow({
     router.refresh();
   }
 
+  // Customer called it off after "On the way" was tapped: put the job back to
+  // not started so it stops blocking the cleaner's other jobs. No texts.
+  async function handleUndoStart() {
+    if (
+      !window.confirm(
+        `Undo "On the way"${arrivedAt ? ' and "Arrived"' : ""} for ${customer?.first_name}? The job goes back to not started (date unchanged) and stops blocking ${cleanerName ?? "the cleaner"}'s other jobs. Nobody is texted.`
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    const res = await fetch("/api/job-event/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bookingId: booking.id, event: "reset_start" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok || !data.ok) {
+      setError(data.error ?? "Could not undo. Try again.");
+      return;
+    }
+    setOnWayAt(null);
+    setArrivedAt(null);
+    setNotice("Back to not started. Reschedule or cancel when you know the new day.");
+    router.refresh();
+  }
+
   async function handleCancel() {
     if (
       !window.confirm(
@@ -387,6 +415,16 @@ export default function AssignedRow({
           onClick={() => handleStep("completed")}
           emphasis
         />
+        {!!onWayAt && !completedAt && (
+          <button
+            onClick={handleUndoStart}
+            disabled={busy || stepBusy !== null}
+            title="Customer called it off after the cleaner left. Clears On the way / Arrived so the job stops blocking the cleaner. No texts."
+            className="px-3 py-1 rounded-lg border border-gray-300 bg-white text-xs text-gray-700 hover:border-gray-400 disabled:opacity-40"
+          >
+            Undo on the way
+          </button>
+        )}
       </div>
 
       {rescheduling ? (

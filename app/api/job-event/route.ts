@@ -10,6 +10,7 @@ import { referralCodeFor, referralLink, publicSiteUrl, REFERRAL_FRIEND_DISCOUNT,
 import { accountUrl } from "@/lib/manage-token";
 import { fmtTax, isTaxableBooking, quoteTax, recordTaxTransaction, taxMetadata } from "@/lib/stripe-tax";
 import { createBookingInvoice, hasCardOnFile, invoiceSmsBody, isInvoicePayCustomer, type BookingInvoiceResult, type InvoiceCustomer } from "@/lib/stripe-invoice";
+import { resetJobStart } from "@/lib/reset-start";
 import { completeOpensAt, finishLocked, finishLockNote, MIN_MINUTES_ON_SITE, nyClock, onTheWayOpensAt } from "@/lib/tap-guards";
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -227,6 +228,23 @@ export async function POST(req: Request) {
       preview.invoice = inv.result;
     }
     return NextResponse.json(preview);
+  }
+
+  // ── Undo "On the way" (2026-12-08), owner only ─────────────────────
+  // The customer called it off after the cleaner left (Omid). Puts the job
+  // back to not-started without a new date, so it stops showing "On the way"
+  // and stops blocking the cleaner's other jobs. Nothing is texted.
+  if (event === "reset_start") {
+    if (token || !isAdmin) {
+      return NextResponse.json({ ok: false, error: "Only the owner can undo a start." }, { status: 403 });
+    }
+    if (booking.completed_at || ["completed", "cancelled", "lockout"].includes(booking.status)) {
+      return NextResponse.json({ ok: false, error: `This job is already ${booking.status}.` }, { status: 409 });
+    }
+    const ok = await resetJobStart(bookingId, "job-event");
+    return ok
+      ? NextResponse.json({ ok: true })
+      : NextResponse.json({ ok: false, error: "Could not reset the job. Try again." }, { status: 500 });
   }
 
   // ── Order + date guards ────────────────────────────────────────────
