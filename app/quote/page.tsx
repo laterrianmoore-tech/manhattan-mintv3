@@ -65,6 +65,8 @@ type BookingFormState = {
   aptNo: string;
   keyAccess: boolean;
   accessNotes: string;
+  hasPets: "" | "yes" | "no";
+  petDetails: string;
   cleaningNotes: string;
   couponCode: string;
   termsAccepted: boolean;
@@ -231,6 +233,8 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
     aptNo: "",
     keyAccess: false,
     accessNotes: "",
+    hasPets: "",
+    petDetails: "",
     cleaningNotes: "",
     couponCode: "",
     termsAccepted: false,
@@ -403,6 +407,16 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
 
     if (!form.serviceDate || !form.firstName || !form.lastName || !form.email || !form.phone || !form.address) {
       setError("Please complete all required fields under Your schedule and details.");
+      return;
+    }
+
+    if (!form.hasPets) {
+      setError("Please tell us whether there are any pets in the home.");
+      return;
+    }
+
+    if (form.hasPets === "yes" && !form.petDetails.trim()) {
+      setError("Please tell us what pets you have (for example: 1 dog, 2 cats).");
       return;
     }
 
@@ -748,6 +762,26 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
                 <input type="checkbox" checked={form.keyAccess} onChange={(e) => setField("keyAccess", e.target.checked)} />
                 Key access
               </label>
+
+              <fieldset style={{ marginTop: ".85rem", border: "none", padding: 0 }}>
+                <legend style={{ fontSize: ".88rem", fontWeight: 600, marginBottom: ".4rem" }}>Any pets in the home? <span style={{ color: "#c0392b" }}>*</span></legend>
+                <div style={{ display: "flex", gap: "1.25rem", fontSize: ".88rem" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: ".4rem" }}>
+                    <input type="radio" name="hasPets" required checked={form.hasPets === "yes"} onChange={() => setField("hasPets", "yes")} />
+                    Yes
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: ".4rem" }}>
+                    <input type="radio" name="hasPets" checked={form.hasPets === "no"} onChange={() => { setField("hasPets", "no"); setField("petDetails", ""); }} />
+                    No pets
+                  </label>
+                </div>
+                {form.hasPets === "yes" && (
+                  <label style={{ marginTop: ".6rem", display: "grid", gap: ".3rem" }}>
+                    <span style={{ fontSize: ".75rem", color: "#666" }}>What pets, and will they be loose or put away?</span>
+                    <input required placeholder="e.g. 1 friendly dog, 1 cat (stays in bedroom)" value={form.petDetails} onChange={(e) => setField("petDetails", e.target.value)} style={fieldStyle} />
+                  </label>
+                )}
+              </fieldset>
 
               <div style={{ marginTop: ".75rem", display: "grid", gap: ".75rem" }}>
                 <label style={{ display: "grid", gap: ".3rem" }}>

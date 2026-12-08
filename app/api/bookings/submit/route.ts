@@ -29,6 +29,8 @@ type SubmittedBooking = {
   aptNo: string;
   keyAccess: boolean;
   accessNotes: string;
+  hasPets?: "" | "yes" | "no";
+  petDetails?: string;
   cleaningNotes: string;
   couponCode: string;
   paymentMethod?: "card";
@@ -126,6 +128,18 @@ export async function POST(req: Request) {
         { status: 403 }
       );
     }
+
+    if (body.hasPets !== "yes" && body.hasPets !== "no") {
+      return NextResponse.json({ error: "Please tell us whether there are any pets in the home." }, { status: 400 });
+    }
+    const petDetails = (body.petDetails || "").trim();
+    if (body.hasPets === "yes" && !petDetails) {
+      return NextResponse.json({ error: "Please tell us what pets you have." }, { status: 400 });
+    }
+    // The pets line rides at the top of access notes so the cleaner portal,
+    // the calendar event and the owner alert all show it without a schema change.
+    const petsLine = body.hasPets === "yes" ? `PETS: ${petDetails}` : "Pets: none";
+    const accessNotesWithPets = [petsLine, (body.accessNotes || "").trim()].filter(Boolean).join("\n");
 
     if (body.serviceDate < minAllowedServiceDate()) {
       return NextResponse.json({ error: "Service date must be at least 1 day from today" }, { status: 400 });
@@ -438,6 +452,7 @@ export async function POST(req: Request) {
               ``,
               `Key Access: ${body.keyAccess ? "Yes" : "No"}`,
               `Access Notes: ${body.accessNotes || "-"}`,
+              `${body.hasPets === "yes" ? "🐾 " : ""}${petsLine}`,
               `Cleaning Notes: ${body.cleaningNotes || "-"}`,
               ``,
               `Total: $${body.pricing.total}`,
@@ -482,7 +497,7 @@ export async function POST(req: Request) {
             address: body.address,
             apt_no: body.aptNo || null,
             key_access: body.keyAccess,
-            access_notes: body.accessNotes || null,
+            access_notes: accessNotesWithPets,
             sms_reminder: body.smsReminder,
             stripe_customer_id: stripeCustomerId || null,
           },
@@ -560,6 +575,7 @@ export async function POST(req: Request) {
       `Preferred Time: ${body.preferredTimeRanges?.length ? body.preferredTimeRanges.join(", ") : "Flexible"}`,
       `Key Access: ${body.keyAccess ? "Yes" : "No"}`,
       `Access Notes: ${body.accessNotes || "-"}`,
+      `${body.hasPets === "yes" ? "🐾 " : ""}${petsLine}`,
       `Cleaning Notes: ${body.cleaningNotes || "-"}`,
       `Coupon: ${body.couponCode || "None"}`,
       ...(brokerPartner ? [`Referred by: ${brokerPartner.name} (broker code ${brokerPartner.code}, fee on completion)`] : []),
