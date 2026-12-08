@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { sendSms } from "@/lib/openphone";
 import { verifyManageToken } from "@/lib/manage-token";
 import { daysUntil, HOLD_REFRESH_AFTER_DAYS, releaseHold } from "@/lib/stripe-hold";
+import { resetJobStart } from "@/lib/reset-start";
 
 // Customer self-serve: move a visit to another day, or (recurring plans only)
 // skip this visit and keep the plan. Reached from the signed "Move or skip this
@@ -151,6 +152,9 @@ export async function POST(req: Request) {
     console.error("[manage] UPDATE failed:", updateErr);
     return NextResponse.json({ ok: false, error: "Something went wrong saving that. Text (914) 863-7902 and we'll fix it." }, { status: 500 });
   }
+
+  // A moved visit starts fresh on its new day (see reset-start.ts).
+  if (newDate !== booking.service_date) await resetJobStart(bookingId, "manage");
 
   // A moved visit needs a fresh day-before reminder. Best-effort, the column
   // may be missing on an older database.

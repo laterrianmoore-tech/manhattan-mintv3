@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { supabaseAdmin } from "@/lib/supabase";
 import { sendSms } from "@/lib/openphone";
 import { daysUntil, HOLD_REFRESH_AFTER_DAYS, releaseHold } from "@/lib/stripe-hold";
+import { resetJobStart } from "@/lib/reset-start";
 
 export async function POST(req: Request) {
   const cookieStore = await cookies();
@@ -62,6 +63,11 @@ export async function POST(req: Request) {
     console.error("[reschedule] UPDATE failed:", updateErr);
     return NextResponse.json({ ok: false, error: updateErr.message }, { status: 500 });
   }
+
+  // A job called off after "On the way" was tapped must start fresh on its new
+  // day: clear the start stamps so the cleaner isn't locked out of her other
+  // jobs and the customer gets the "on the way" text next time.
+  if (newDate !== oldDate) await resetJobStart(bookingId, "reschedule");
 
   // A moved job needs a fresh day-before reminder, so release the claim on the
   // old date. Kept separate and best-effort: the column may not exist yet, and
