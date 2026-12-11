@@ -29,6 +29,7 @@ type SubmittedBooking = {
   aptNo: string;
   keyAccess: boolean;
   accessNotes: string;
+  entryMethod?: string;
   hasPets?: "" | "yes" | "no";
   petDetails?: string;
   cleaningNotes: string;
@@ -102,11 +103,27 @@ function addOneDay(dateStr: string) {
   return date.toISOString().slice(0, 10);
 }
 
+// Earliest date bookable online, in New York time: tomorrow, or the day after
+// once next-day booking has closed at 5pm (the form shows the same rule). The
+// server allows 15 extra minutes for someone who opened the form before 5.
+const NEXT_DAY_CUTOFF_MINUTES = 17 * 60 + 15;
 function minAllowedServiceDate() {
-  const date = new Date();
-  date.setDate(date.getDate() + 1);
-  return date.toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+  const n = (t: string) => Number(parts.find((x) => x.type === t)?.value);
+  const daysOut = n("hour") * 60 + n("minute") >= NEXT_DAY_CUTOFF_MINUTES ? 2 : 1;
+  return new Date(Date.UTC(n("year"), n("month") - 1, n("day") + daysOut)).toISOString().slice(0, 10);
 }
+
+// How the cleaner gets in. Required on every online booking; code, key and
+// "other" also need the details. Saved into access notes for the cleaner.
+const ENTRY_LABELS: Record<string, string> = {
+  home: "Customer will be home to let the cleaner in",
+  doorman: "Doorman or front desk",
+  code: "Door code or lockbox",
+  key: "Key left for the cleaner",
+  other: "Other (see details)",
+};
+const ENTRY_NEEDS_DETAILS = ["code", "key", "other"];
 
 export async function POST(req: Request) {
   try {
@@ -139,10 +156,21 @@ export async function POST(req: Request) {
     // The pets line rides at the top of access notes so the cleaner portal,
     // the calendar event and the owner alert all show it without a schema change.
     const petsLine = body.hasPets === "yes" ? `PETS: ${petDetails}` : "Pets: none";
-    const accessNotesWithPets = [petsLine, (body.accessNotes || "").trim()].filter(Boolean).join("\n");
+
+    const entryMethod = body.entryMethod || "";
+    const entryLabel = ENTRY_LABELS[entryMethod];
+    if (!entryLabel) {
+      return NextResponse.json({ error: "Please tell us how your cleaner will get in." }, { status: 400 });
+    }
+    const entryDetails = (body.accessNotes || "").trim();
+    if (ENTRY_NEEDS_DETAILS.includes(entryMethod) && !entryDetails) {
+      return NextResponse.json({ error: "Please add the entry details your cleaner will need (code, key location, or steps to get in)." }, { status: 400 });
+    }
+    const entryLine = `ENTRY: ${entryLabel}`;
+    const accessNotesWithPets = [petsLine, entryLine, entryDetails].filter(Boolean).join("\n");
 
     if (body.serviceDate < minAllowedServiceDate()) {
-      return NextResponse.json({ error: "Service date must be at least 1 day from today" }, { status: 400 });
+      return NextResponse.json({ error: "That date isn't open online. Next-day booking closes at 5pm New York time. Please pick a later date, or call or text (914) 863-7902 and we'll check availability." }, { status: 400 });
     }
 
     // ── First-timer coupon guard ─────────────────────────────────────────────
@@ -450,8 +478,8 @@ export async function POST(req: Request) {
               `Preferred Time: ${body.preferredTimeRanges?.length ? body.preferredTimeRanges.join(", ") : "Flexible"}`,
               `Extras: ${extrasLabel}`,
               ``,
-              `Key Access: ${body.keyAccess ? "Yes" : "No"}`,
-              `Access Notes: ${body.accessNotes || "-"}`,
+              `Entry: ${entryLabel}`,
+              `Entry Details: ${entryDetails || "-"}`,
               `${body.hasPets === "yes" ? "🐾 " : ""}${petsLine}`,
               `Cleaning Notes: ${body.cleaningNotes || "-"}`,
               ``,
@@ -573,8 +601,8 @@ export async function POST(req: Request) {
       ...(!isHourlyBooking ? [`Bedrooms: ${body.bedrooms}`, `Bathrooms: ${body.bathrooms}`] : []),
       `Extras: ${extrasLabel}`,
       `Preferred Time: ${body.preferredTimeRanges?.length ? body.preferredTimeRanges.join(", ") : "Flexible"}`,
-      `Key Access: ${body.keyAccess ? "Yes" : "No"}`,
-      `Access Notes: ${body.accessNotes || "-"}`,
+      `Entry: ${entryLabel}`,
+      `Entry Details: ${entryDetails || "-"}`,
       `${body.hasPets === "yes" ? "🐾 " : ""}${petsLine}`,
       `Cleaning Notes: ${body.cleaningNotes || "-"}`,
       `Coupon: ${body.couponCode || "None"}`,
@@ -662,7 +690,7 @@ export async function POST(req: Request) {
         ? sgMail.send({
             to: body.email,
             from: { email: sendgridFrom as string, name: process.env.SENDGRID_FROM_NAME || "Manhattan Mint" },
-            subject: "Booking Confirmed — Manhattan Mint",
+            subject: "Booking received, one step left — Manhattan Mint",
             html: `
 <!DOCTYPE html>
 <html>
@@ -675,8 +703,9 @@ export async function POST(req: Request) {
           <p style="margin:6px 0 0;color:rgba(255,255,255,0.8);font-size:13px;">NYC Residential Cleaning</p>
         </td></tr>
         <tr><td style="padding:36px 40px;">
-          <h2 style="margin:0 0 8px;color:#0f0f0f;font-size:20px;font-weight:600;">You're all set, ${body.firstName}!</h2>
-          <p style="margin:0 0 28px;color:#555;font-size:15px;">Your booking has been received. We'll see you on <strong>${body.serviceDate}</strong>.</p>
+          <h2 style="margin:0 0 8px;color:#0f0f0f;font-size:20px;font-weight:600;">We got your booking, ${body.firstName}!</h2>
+          <p style="margin:0 0 14px;color:#555;font-size:15px;">We're holding <strong>${body.serviceDate}</strong> for you. One step left: we'll text you at ${body.phone} with your cleaner's arrival time.</p>
+          <p style="margin:0 0 28px;color:#0f0f0f;font-size:15px;background:#fff8e6;border-radius:8px;padding:12px 16px;"><strong>Please reply to that text (or to this email) by 8pm the evening before your clean</strong> so we can lock it in. If we can't reach you by then, we'll move your clean to the next open day and release the card hold.</p>
 
           <table width="100%" cellpadding="0" cellspacing="0" style="background:#f7f7f5;border-radius:8px;padding:20px 24px;margin-bottom:24px;">
             <tr><td style="padding:5px 0;color:#555;font-size:14px;width:140px;">Service</td><td style="padding:5px 0;color:#0f0f0f;font-size:14px;font-weight:500;">${serviceLabel}</td></tr>
@@ -698,7 +727,7 @@ export async function POST(req: Request) {
               <p style="margin:0 0 10px;color:#0f0f0f;font-size:14px;font-weight:600;">✨ How to prep for your clean</p>
               <p style="margin:0 0 6px;color:#555;font-size:13px;">💎 To keep your treasured items safe, please store away jewelry, cash, and fragile valuables — it lets your cleaner work confidently in every corner.</p>
               <p style="margin:0 0 6px;color:#555;font-size:13px;">🐶 If you have pets, let us know how they like to say hello (or set them up in a comfy spot).</p>
-              <p style="margin:0;color:#555;font-size:13px;">🔑 Double-check your building access notes — doorman, key, or codes — so your cleaner can get right to work.</p>
+              <p style="margin:0;color:#555;font-size:13px;">🔑 Getting in: we have "${entryMethod === "home" ? "You'll be home to let the cleaner in" : entryLabel.replace(" (see details)", ", with your notes")}". If that changes, reply to this email so your cleaner isn't left outside.</p>
             </td></tr>
           </table>
 
@@ -720,7 +749,7 @@ export async function POST(req: Request) {
         ? sendSms({
             to: body.phone,
             body: hasCardOnFile
-              ? `Thanks for booking Manhattan Mint, ${body.firstName}. If you need to cancel or reschedule, please give us at least 24 hours notice.${accountSms}${referralSms} — Manhattan Mint NYC`
+              ? `Thanks for booking Manhattan Mint, ${body.firstName}. One step left: we'll text you your cleaner's arrival time. Please reply by 8pm the evening before your clean so we can lock it in, or we'll need to move it to the next open day. If you need to cancel or reschedule, please give us at least 24 hours notice.${accountSms}${referralSms} — Manhattan Mint NYC`
               : `Thanks for booking Manhattan Mint, ${body.firstName}! One last step — add your card securely here (charged only after your clean): ${cardSetupUrl || siteUrl} — Manhattan Mint NYC`,
             bookingId: supabaseBookingId ?? null,
             cleanerId: null,
