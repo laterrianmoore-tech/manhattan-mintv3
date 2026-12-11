@@ -65,6 +65,7 @@ type BookingFormState = {
   aptNo: string;
   keyAccess: boolean;
   accessNotes: string;
+  entryMethod: "" | "home" | "doorman" | "code" | "key" | "other";
   hasPets: "" | "yes" | "no";
   petDetails: string;
   cleaningNotes: string;
@@ -169,11 +170,32 @@ function parseHourlySelection(storedService: string) {
   };
 }
 
+// Earliest date bookable online, in New York time: tomorrow, or the day after
+// once it's 5pm — an evening booking for the next morning leaves no time to
+// confirm an arrival time and line up a cleaner. Mirrors the submit API.
+const NEXT_DAY_CUTOFF_HOUR = 17;
 function getMinServiceDate() {
-  const date = new Date();
-  date.setDate(date.getDate() + 1);
-  return date.toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+  const n = (t: string) => Number(parts.find((x) => x.type === t)?.value);
+  const daysOut = n("hour") >= NEXT_DAY_CUTOFF_HOUR ? 2 : 1;
+  return new Date(Date.UTC(n("year"), n("month") - 1, n("day") + daysOut)).toISOString().slice(0, 10);
 }
+
+const ENTRY_OPTIONS: Array<{ value: "home" | "doorman" | "code" | "key" | "other"; label: string }> = [
+  { value: "home", label: "I'll be home to let them in" },
+  { value: "doorman", label: "Doorman or front desk" },
+  { value: "code", label: "Door code or lockbox" },
+  { value: "key", label: "Key left for the cleaner" },
+  { value: "other", label: "Something else" },
+];
+const ENTRY_NEEDS_DETAILS = ["code", "key", "other"];
+const ENTRY_DETAILS_PLACEHOLDER: Record<string, string> = {
+  home: "Buzzer number or anything else that helps (optional)",
+  doorman: "Name to give the desk, or anything else that helps (optional)",
+  code: "The code or lockbox location, and how to get from the street to your door",
+  key: "Where the key will be, and how to get from the street to your door",
+  other: "Tell us step by step how the cleaner gets from the street to your door",
+};
 
 function isDateAtLeastMin(serviceDate: string, minDate: string) {
   return Boolean(serviceDate) && serviceDate >= minDate;
@@ -233,6 +255,7 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
     aptNo: "",
     keyAccess: false,
     accessNotes: "",
+    entryMethod: "",
     hasPets: "",
     petDetails: "",
     cleaningNotes: "",
@@ -420,8 +443,18 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
       return;
     }
 
+    if (!form.entryMethod) {
+      setError("Please tell us how your cleaner will get in.");
+      return;
+    }
+
+    if (ENTRY_NEEDS_DETAILS.includes(form.entryMethod) && !form.accessNotes.trim()) {
+      setError("Please add the entry details your cleaner will need (code, key location, or steps to get in).");
+      return;
+    }
+
     if (!isDateAtLeastMin(form.serviceDate, minServiceDate)) {
-      setError("Please choose a booking date at least 1 day from today.");
+      setError("That date isn't open online. Next-day booking closes at 5pm; please pick a later date, or call or text (914) 863-7902.");
       return;
     }
 
@@ -684,7 +717,7 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
                 <input type="date" min={minServiceDate} required value={form.serviceDate} onChange={(e) => setField("serviceDate", e.target.value)} style={fieldStyle} />
               </label>
               <p style={{ marginTop: "-.35rem", marginBottom: ".75rem", fontSize: ".76rem", color: "#666" }}>
-                Next-day is the earliest you can book online. Need it today? Please call or text <a href="tel:+19148637902" style={{ color: "var(--mint-dark)", fontWeight: 500 }}>(914) 863-7902</a> and we'll check same-day availability.
+                Next-day is the earliest you can book online, and next-day booking closes at 5pm. Need it sooner? Please call or text <a href="tel:+19148637902" style={{ color: "var(--mint-dark)", fontWeight: 500 }}>(914) 863-7902</a> and we'll check availability.
               </p>
 
               <div style={{ marginBottom: ".75rem" }}>
@@ -758,10 +791,23 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
                 </label>
               </div>
 
-              <label style={{ marginTop: ".85rem", display: "flex", alignItems: "center", gap: ".5rem", fontSize: ".88rem" }}>
-                <input type="checkbox" checked={form.keyAccess} onChange={(e) => setField("keyAccess", e.target.checked)} />
-                Key access
-              </label>
+              <fieldset style={{ marginTop: ".85rem", border: "none", padding: 0 }}>
+                <legend style={{ fontSize: ".88rem", fontWeight: 600, marginBottom: ".4rem" }}>How will your cleaner get in? <span style={{ color: "#c0392b" }}>*</span></legend>
+                <div style={{ display: "grid", gap: ".4rem", fontSize: ".88rem" }}>
+                  {ENTRY_OPTIONS.map((opt, i) => (
+                    <label key={opt.value} style={{ display: "flex", alignItems: "center", gap: ".4rem" }}>
+                      <input type="radio" name="entryMethod" required={i === 0} checked={form.entryMethod === opt.value} onChange={() => { setField("entryMethod", opt.value); setField("keyAccess", opt.value === "key"); }} />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+                {form.entryMethod && (
+                  <label style={{ marginTop: ".6rem", display: "grid", gap: ".3rem" }}>
+                    <span style={{ fontSize: ".75rem", color: "#666" }}>Entry details{ENTRY_NEEDS_DETAILS.includes(form.entryMethod) ? <span style={{ color: "#c0392b" }}> *</span> : " (optional)"}</span>
+                    <textarea required={ENTRY_NEEDS_DETAILS.includes(form.entryMethod)} placeholder={ENTRY_DETAILS_PLACEHOLDER[form.entryMethod]} value={form.accessNotes} onChange={(e) => setField("accessNotes", e.target.value)} rows={3} style={fieldStyle} />
+                  </label>
+                )}
+              </fieldset>
 
               <fieldset style={{ marginTop: ".85rem", border: "none", padding: 0 }}>
                 <legend style={{ fontSize: ".88rem", fontWeight: 600, marginBottom: ".4rem" }}>Any pets in the home? <span style={{ color: "#c0392b" }}>*</span></legend>
@@ -784,10 +830,6 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
               </fieldset>
 
               <div style={{ marginTop: ".75rem", display: "grid", gap: ".75rem" }}>
-                <label style={{ display: "grid", gap: ".3rem" }}>
-                  <span style={{ fontSize: ".75rem", color: "#666" }}>Access Notes</span>
-                  <textarea placeholder="Passcode, key location, or other access details if needed" value={form.accessNotes} onChange={(e) => setField("accessNotes", e.target.value)} rows={3} style={fieldStyle} />
-                </label>
                 <label style={{ display: "grid", gap: ".3rem" }}>
                   <span style={{ fontSize: ".75rem", color: "#666" }}>Cleaning Notes</span>
                   <textarea placeholder="Any additional details or requests for the cleaning" value={form.cleaningNotes} onChange={(e) => setField("cleaningNotes", e.target.value)} rows={3} style={fieldStyle} />
