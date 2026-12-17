@@ -10,6 +10,8 @@ import { hasActiveSubscription, HOLD_REFRESH_AFTER_DAYS, inspectHold, placeHold,
 import { reconcileCleanerPayouts } from "@/lib/stripe-payouts";
 import { arrivalTagFor, isPlaceholderEmail } from "@/lib/arrival-window";
 import { isTaxableBooking, quoteTax, taxMetadata } from "@/lib/stripe-tax";
+import { isInvoicePayCustomer } from "@/lib/stripe-invoice";
+import { noCardAlertBody } from "@/lib/no-card-alert";
 
 export const dynamic = "force-dynamic";
 
@@ -470,16 +472,27 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
   // created and recurring auto-created bookings (never had one), and cards
   // added after booking. A declined hold texts the owner tonight, while there
   // is still time to collect another card — not after the clean is done.
+  // A booking with no card at all (hand-booked with no Stripe customer, or a
+  // Stripe customer with nothing saved) texts the owner too (2026-12-17),
+  // except the invoice-pay allow-list, who are billed by invoice on purpose.
   const holdResults: Array<{ bookingId: string; action: string; ok: boolean; detail?: string }> = [];
   try {
     const { data: tomorrowJobs, error: holdErr } = await supabaseAdmin
       .from("bookings")
-      .select("id, created_at, customer_id, service_date, service_summary, frequency, pricing_total, stripe_charge_id, stripe_customer_id, stripe_payment_method_id, customers(first_name, last_name, address, apt_no, stripe_customer_id)")
+      .select("id, created_at, customer_id, service_date, service_summary, frequency, pricing_total, stripe_charge_id, stripe_customer_id, stripe_payment_method_id, customers(first_name, last_name, email, address, apt_no, stripe_customer_id)")
       .eq("service_date", tomorrow)
       .in("status", ["pending", "confirmed"]);
     if (holdErr) throw new Error(holdErr.message);
 
     const ownerPhones = (process.env.OWNER_NOTIFY_PHONE || "").split(",").map((p) => p.trim()).filter(Boolean);
+    const warnNoCard = async (bookingId: string, customer: any, total: number, stripeCustomerId: string | null) => {
+      const name = `${customer?.first_name ?? ""} ${customer?.last_name ?? ""}`.trim() || "customer";
+      const email = isPlaceholderEmail(customer?.email) ? null : customer?.email;
+      const body = noCardAlertBody({ name, total, stripeCustomerId, email, siteUrl: publicSiteUrl });
+      for (const phone of ownerPhones) {
+        await sendSms({ to: phone, body, bookingId, cleanerId: null, recipientType: "customer", eventType: "other" });
+      }
+    };
 
     for (const job of tomorrowJobs ?? []) {
       const customer = job.customers as any;
@@ -491,7 +504,11 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
       const total = Math.round((price + (tax ? tax.taxCents / 100 : 0)) * 100) / 100;
       const stripeCustomerId: string | null = job.stripe_customer_id || customer?.stripe_customer_id || null;
       if (total <= 0) { holdResults.push({ bookingId: job.id, action: "skip", ok: true, detail: "$0" }); continue; }
-      if (!stripeCustomerId) { holdResults.push({ bookingId: job.id, action: "skip", ok: true, detail: "no card" }); continue; }
+      if (!stripeCustomerId) {
+        holdResults.push({ bookingId: job.id, action: "skip", ok: true, detail: "no card, owner warned" });
+        await warnNoCard(job.id, customer, total, null);
+        continue;
+      }
 
       const existing = await inspectHold(job.stripe_charge_id);
       if (existing.state === "captured") { holdResults.push({ bookingId: job.id, action: "skip", ok: true, detail: "already paid" }); continue; }
@@ -528,9 +545,11 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
       // clear the stale id either way and tell the owner tonight.
       if (existing.state === "held") await supabaseAdmin.from("bookings").update({ stripe_charge_id: null }).eq("id", job.id);
       if (hold.code === "no_payment_method") {
-        // Invoice-pay clients (Stripe customer, no card). The owner already
-        // collects these by hand; no alert needed.
-        holdResults.push({ bookingId: job.id, action: "skip", ok: true, detail: "no card on Stripe customer" });
+        // Stripe customer, no card. The invoice-pay allow-list is invoiced
+        // automatically at Job Complete; everyone else gets the owner warned.
+        const invoicePay = isInvoicePayCustomer(stripeCustomerId);
+        holdResults.push({ bookingId: job.id, action: "skip", ok: true, detail: invoicePay ? "no card, invoice-pay customer" : "no card on Stripe customer, owner warned" });
+        if (!invoicePay) await warnNoCard(job.id, customer, total, stripeCustomerId);
         continue;
       }
       holdResults.push({ bookingId: job.id, action: "place", ok: false, detail: `${hold.declined ? "DECLINED" : "error"}: ${hold.error}` });
