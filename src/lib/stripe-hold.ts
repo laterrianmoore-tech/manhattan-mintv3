@@ -83,6 +83,19 @@ async function resolvePaymentMethod(stripe: Stripe, customerId: string, preferre
   return pms.data[0]?.id ?? null;
 }
 
+// Whether there is any card a hold could be placed on. A Stripe fault answers
+// yes, so a lookup error never turns into a "please add a card" text.
+export async function hasCardOnFile(stripeCustomerId: string, preferred?: string | null): Promise<boolean> {
+  const stripe = client();
+  if (!stripe) return true;
+  try {
+    return !!(await resolvePaymentMethod(stripe, stripeCustomerId, preferred));
+  } catch (err) {
+    console.error("[stripe-hold] card lookup failed", err);
+    return true;
+  }
+}
+
 // Places an uncaptured PaymentIntent for the booking total. The customer sees
 // a pending charge; nothing moves until captureHold().
 export async function placeHold(opts: {

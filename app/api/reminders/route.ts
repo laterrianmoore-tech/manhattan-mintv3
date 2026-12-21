@@ -12,6 +12,7 @@ import { arrivalTagFor, isPlaceholderEmail } from "@/lib/arrival-window";
 import { isTaxableBooking, quoteTax, taxMetadata } from "@/lib/stripe-tax";
 import { isInvoicePayCustomer } from "@/lib/stripe-invoice";
 import { noCardAlertBody } from "@/lib/no-card-alert";
+import { runCardRequests, textCardDeclined } from "@/lib/card-request";
 
 export const dynamic = "force-dynamic";
 
@@ -349,6 +350,13 @@ export async function GET(req: Request) {
     return NextResponse.json({ ...result, mode: "keepFollowUp" }, { status: result.ok ? 200 : 500 });
   }
 
+  // Card requests only: ?cardRequests=1 (add &dryRun=1 to list who WOULD be
+  // texted and the exact wording, sending nothing).
+  if (url.searchParams.get("cardRequests") === "1") {
+    const result = await runCardRequests({ dryRun: url.searchParams.get("dryRun") === "1", siteUrl: publicSiteUrl });
+    return NextResponse.json({ ...result, mode: "cardRequests" }, { status: result.ok ? 200 : 500 });
+  }
+
   // Nudge-only mode.
   if (url.searchParams.get("reviewNudge") === "1") {
     const dryRun = url.searchParams.get("dryRun") === "1";
@@ -466,6 +474,23 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
     `[reminders] ${tomorrow}: cleaner texts ${sent}/${bookings?.length ?? 0}, customer emails ${emailsSent}/${emailResults.length}`,
   );
 
+  // ── Card requests (2026-12-21) ────────────────────────────────────────
+  // Customers with no card on file are texted their save-your-card link two
+  // days before the clean and once more the day before. Runs ahead of the
+  // hold pass so the owner's no-card text can say the customer was asked.
+  let cardRequests: Record<string, unknown> = { skipped: true };
+  const cardTexted = new Set<string>();
+  try {
+    const r = await runCardRequests({ dryRun: false, siteUrl: publicSiteUrl });
+    cardRequests = r;
+    for (const x of r.results) {
+      if (x.action === "sent" || x.reason === "already sent (found in the text thread)") cardTexted.add(x.bookingId);
+    }
+  } catch (err: any) {
+    console.error("[reminders] card request step threw:", err?.message ?? err);
+    cardRequests = { ok: false, error: err?.message ?? "unknown error" };
+  }
+
   // ── Card holds for tomorrow ───────────────────────────────────────────
   // Every booking with a card gets a live authorization hold before the clean:
   // bookings made more than a week out (the booking-time hold expires), hand-
@@ -479,7 +504,7 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
   try {
     const { data: tomorrowJobs, error: holdErr } = await supabaseAdmin
       .from("bookings")
-      .select("id, created_at, customer_id, service_date, service_summary, frequency, pricing_total, stripe_charge_id, stripe_customer_id, stripe_payment_method_id, customers(first_name, last_name, email, address, apt_no, stripe_customer_id)")
+      .select("id, created_at, customer_id, service_date, service_summary, frequency, pricing_total, stripe_charge_id, stripe_customer_id, stripe_payment_method_id, customers(first_name, last_name, email, phone, address, apt_no, stripe_customer_id)")
       .eq("service_date", tomorrow)
       .in("status", ["pending", "confirmed"]);
     if (holdErr) throw new Error(holdErr.message);
@@ -488,7 +513,7 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
     const warnNoCard = async (bookingId: string, customer: any, total: number, stripeCustomerId: string | null) => {
       const name = `${customer?.first_name ?? ""} ${customer?.last_name ?? ""}`.trim() || "customer";
       const email = isPlaceholderEmail(customer?.email) ? null : customer?.email;
-      const body = noCardAlertBody({ name, total, stripeCustomerId, email, siteUrl: publicSiteUrl });
+      const body = noCardAlertBody({ name, total, stripeCustomerId, email, siteUrl: publicSiteUrl, customerTexted: cardTexted.has(bookingId) });
       for (const phone of ownerPhones) {
         await sendSms({ to: phone, body, bookingId, cleanerId: null, recipientType: "customer", eventType: "other" });
       }
@@ -554,11 +579,15 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
       }
       holdResults.push({ bookingId: job.id, action: "place", ok: false, detail: `${hold.declined ? "DECLINED" : "error"}: ${hold.error}` });
       const name = `${customer?.first_name ?? ""} ${customer?.last_name ?? ""}`.trim() || "customer";
+      // A declined card: ask the customer for another one tonight (2026-12-21).
+      const customerAsked = hold.declined
+        ? await textCardDeclined({ bookingId: job.id, firstName: customer?.first_name, phone: customer?.phone, serviceDate: job.service_date, stripeCustomerId, siteUrl: publicSiteUrl })
+        : false;
       for (const phone of ownerPhones) {
         await sendSms({
           to: phone,
           body: hold.declined
-            ? `⚠️ CARD DECLINED for tomorrow's clean: ${name}, $${total} (${hold.code || "declined"}). Job is still on. Get another card on file before the clean or collect by invoice: node scripts/card-on-file.mjs link ${stripeCustomerId}`
+            ? `⚠️ CARD DECLINED for tomorrow's clean: ${name}, $${total} (${hold.code || "declined"}). Job is still on. ${customerAsked ? "They were texted a link to add another card." : "Get another card on file before the clean or collect by invoice:"} node scripts/card-on-file.mjs link ${stripeCustomerId}`
             : `⚠️ Could not place the $${total} card hold for ${name}'s clean tomorrow (${hold.error.slice(0, 80)}). Job Complete will still try a normal charge.`,
           bookingId: job.id,
           cleanerId: null,
@@ -608,6 +637,7 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`,
     results,
     customerEmailsSent: emailsSent,
     customerEmails: emailResults,
+    cardRequests,
     holds: holdResults,
     reviewNudge,
     keepFollowUp,

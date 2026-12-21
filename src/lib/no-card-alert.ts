@@ -11,9 +11,13 @@ export function noCardAlertBody(opts: {
   stripeCustomerId: string | null;
   email?: string | null;
   siteUrl: string;
+  /** The customer was already texted their card link by the card-request pass. */
+  customerTexted?: boolean;
 }): string {
   const amt = Number.isInteger(opts.total) ? `$${opts.total}` : `$${opts.total.toFixed(2)}`;
-  const how = opts.stripeCustomerId
+  const how = opts.customerTexted && opts.stripeCustomerId
+    ? `They were texted their save-your-card link again tonight: ${cardUrl(opts.stripeCustomerId, opts.siteUrl)}`
+    : opts.stripeCustomerId
     ? `Send them this save-your-card link tonight: ${cardUrl(opts.stripeCustomerId, opts.siteUrl)}`
     : `No Stripe customer yet. Make their card link: node scripts/card-on-file.mjs link ${opts.email || "<client email>"}`;
   return `⚠️ NO CARD ON FILE for tomorrow's clean: ${opts.name}, ${amt}. Job is still on. ${how} Otherwise Job Complete will say collect manually.`;
