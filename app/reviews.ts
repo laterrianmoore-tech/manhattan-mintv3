@@ -99,6 +99,27 @@ export const reviews: Review[] = [
 		source: "Google",
 	},
 	{
+		author: "Omran Bazerbashi",
+		rating: 5,
+		text: "On time clean. Cleaner was super friendly. Will be using again",
+		date: "June 2026",
+		source: "Google",
+	},
+	{
+		author: "Kemper Edwards",
+		rating: 5,
+		text: "Top-notch management, keen attention to detail, and prompt and personal customer service",
+		date: "June 2026",
+		source: "Google",
+	},
+	{
+		author: "Cameron Kharazi",
+		rating: 5,
+		text: "I live in LES where things get dirty fast… they do a deep clean quickly and efficiently to always get me right",
+		date: "June 2026",
+		source: "Google",
+	},
+	{
 		author: "Kelly Nichirco",
 		rating: 5,
 		text: "Excellent! Easy to communicate with and efficient",
@@ -169,6 +190,27 @@ export const reviews: Review[] = [
 		source: "Google",
 	},
 	{
+		author: "Lindsay Bergman",
+		rating: 5,
+		text: "Fantastic service and attitude",
+		date: "June 2026",
+		source: "Google",
+	},
+	{
+		author: "Connor Byrne",
+		rating: 5,
+		text: "Quick and efficient",
+		date: "June 2026",
+		source: "Google",
+	},
+	{
+		author: "Zachary Petrolia",
+		rating: 5,
+		text: "Highly recommend",
+		date: "June 2026",
+		source: "Google",
+	},
+	{
 		author: "Nick C.",
 		rating: 5,
 		text: "I had a great experience with Manhattan Mint. I've tried a few cleaning services for my apartment and Manhattan Mint tops the list in quality of service. It felt like I was stepping into a new apartment. Very reasonable pricing and haven't been able to find better value elsewhere.",
@@ -182,7 +224,6 @@ export const reviews: Review[] = [
 		date: "September 2026",
 		source: "Yelp",
 	},
-	// More from the Google profile, ready to swap in:
-	// Connor Byrne — "Quick and efficient"
-	// Zachary Petrolia — "Highly recommend"
+	// As of 2026-12-21 every Google review that has text is listed above (25).
+	// The other two on the profile (s b, Julian Medina) are star ratings only.
 ];
