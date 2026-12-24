@@ -165,7 +165,10 @@ export default function AccountPage() {
               <div style={card}>
                 <h2 style={h2}>Payment</h2>
                 {account.card.onFile ? (
-                  <p style={muted}>{account.card.label ?? "Card on file"}. Charged automatically after each clean, never before. Text us to change it.</p>
+                  <>
+                    <p style={{ ...muted, marginBottom: ".85rem" }}>{account.card.label ?? "Card on file"}. Charged automatically after each clean, never before.</p>
+                    {account.card.setupUrl && <a href={account.card.setupUrl} style={btnGhost}>Change card</a>}
+                  </>
                 ) : account.card.setupUrl ? (
                   <>
                     <p style={{ ...muted, marginBottom: ".85rem" }}>No card on file yet. Save one once and every clean after that is hands-off, charged only after the visit.</p>

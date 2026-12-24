@@ -83,10 +83,10 @@ export async function GET(req: Request) {
       if (pms.data[0]?.card) {
         cardOnFile = true;
         cardLabel = `${pms.data[0].card.brand.replace(/^\w/, (c) => c.toUpperCase())} ending in ${pms.data[0].card.last4}`;
-      } else if (!cardOnFile) {
-        // Short link (app/card/route.ts); n=a brings them back to this page after saving.
-        cardSetupUrl = `${cardUrl(stripeCustomerId, siteUrl)}&n=a`;
       }
+      // Always mint the short link (app/card/route.ts) so a card on file can be swapped too;
+      // n=a brings them back to this page after saving.
+      cardSetupUrl = `${cardUrl(stripeCustomerId, siteUrl)}&n=a`;
     } catch (e) {
       console.error("[account] Stripe lookup failed:", (e as Error)?.message);
     }
