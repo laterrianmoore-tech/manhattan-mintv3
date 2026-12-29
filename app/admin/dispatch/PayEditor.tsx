@@ -15,6 +15,7 @@ export default function PayEditor({
   initialAmount,
   initialHidden = false,
   suggested,
+  suggestedLabel = "Table rate",
   slot = "primary",
   cleanerName,
   onDone,
@@ -26,6 +27,8 @@ export default function PayEditor({
   initialHidden?: boolean;
   /** Table estimate shown as a hint when nothing is set yet. */
   suggested?: number | null;
+  /** Where the hint comes from: "Table rate" or "Last visit" (2026-12-28). */
+  suggestedLabel?: string;
   slot?: "primary" | "second";
   cleanerName?: string | null;
   onDone: (message: string) => void;
@@ -142,7 +145,7 @@ export default function PayEditor({
         </label>
       )}
       {suggested != null && initialAmount == null && (
-        <p className="w-full text-[11px] text-gray-400">Table rate: ${suggested}. Dispatch uses it unless you save a number here.</p>
+        <p className="w-full text-[11px] text-gray-400">{suggestedLabel}: ${suggested}. Dispatch uses it unless you save a number here.</p>
       )}
       {error && <p className="w-full text-xs text-red-600">{error}</p>}
     </div>

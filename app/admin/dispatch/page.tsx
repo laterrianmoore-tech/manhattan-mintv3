@@ -6,7 +6,8 @@ import AssignedRow from "./AssignedRow";
 import WeekBoard from "./WeekBoard";
 import ReviewActions, { type ReviewActionRow } from "./ReviewActions";
 import { fetchGoogleRating } from "@/lib/google-rating";
-import { computeCleanerPay, payNote } from "@/lib/cleaner-pay";
+import { classifyJob, computeCleanerPay, payNote } from "@/lib/cleaner-pay";
+import { lastVisitNote, lastVisitPayByCustomer, lastVisitWarnings } from "@/lib/last-visit-pay";
 import {
   addDays,
   cleanerDayStatus,
@@ -146,13 +147,20 @@ export default async function DispatchPage({
     statusByBooking.set(b.id, rec);
   }
 
-  // Table estimate for jobs not yet dispatched. The regular-cleaner recurring
-  // rate depends on who gets the job, so dispatch recomputes once a cleaner
-  // is picked; this is the number the owner sees before choosing.
-  const suggestedPay = new Map<string, { amount: number; note: string; warnings: string[] }>();
+  // Suggested pay for jobs not yet dispatched (2026-12-28): what the cleaner
+  // got on this customer's last visit. The pay table is only for a customer
+  // with no paid visit yet, and for guarantee re-cleans. Dispatch applies the
+  // same rule, so this is the number that goes on the job text.
+  const lastPay = await lastVisitPayByCustomer(((unassigned ?? []) as any[]).map((b) => b.customer_id));
+  const suggestedPay = new Map<string, { amount: number; note: string; warnings: string[]; basis: "last" | "table" }>();
   for (const b of (unassigned ?? []) as any[]) {
+    const last = classifyJob(b) === "reclean" ? undefined : lastPay.get(b.customer_id);
+    if (last) {
+      suggestedPay.set(b.id, { amount: last.amount, note: lastVisitNote(last), warnings: lastVisitWarnings(last, b.pricing_total), basis: "last" });
+      continue;
+    }
     const r = computeCleanerPay({ ...b, dispatchedAt: new Date() });
-    suggestedPay.set(b.id, { amount: r.amount, note: payNote(r), warnings: [...r.warnings, ...r.assumptions] });
+    suggestedPay.set(b.id, { amount: r.amount, note: payNote(r), warnings: [...r.warnings, ...r.assumptions], basis: "table" });
   }
 
   // Assigned jobs grouped by day (2026-11-02) so a glance down the page reads

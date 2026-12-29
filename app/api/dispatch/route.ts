@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { supabaseAdmin } from "@/lib/supabase";
 import { sendSms } from "@/lib/openphone";
 import { classifyJob, computeCleanerPay, payNote, type PayResult } from "@/lib/cleaner-pay";
+import { lastVisitNote, lastVisitPayByCustomer, lastVisitWarnings } from "@/lib/last-visit-pay";
 import { arrivalTagFor } from "@/lib/arrival-window";
 
 // Assigns a cleaner to a booking and texts them the job.
@@ -261,9 +262,30 @@ export async function POST(req: Request) {
   let pay: PayResult | null = null;
   let payAmount: number | null = manualPay ? existingPay : null;
   let payNeedsOwner = false;
+  // Returning customer (2026-12-28): a solo job pays what the cleaner got on
+  // this customer's last visit. The table is only for a customer with no paid
+  // visit yet, re-cleans and the 2-person split.
+  let lastNote: string | null = null;
+  let lastWarnings: string[] = [];
   if (!manualPay) {
     const kind = classifyJob(booking);
-    if (slot === "second" && kind !== "reclean") {
+    const last =
+      slot === "primary" && !otherSlotId && kind !== "reclean"
+        ? (await lastVisitPayByCustomer([booking.customer_id], bookingId)).get(booking.customer_id)
+        : undefined;
+    if (last) {
+      payAmount = last.amount;
+      lastNote = lastVisitNote(last);
+      lastWarnings = lastVisitWarnings(last, booking.pricing_total);
+      const { error: payErr } = await supabaseAdmin
+        .from("bookings")
+        .update({ cleaner_pay: last.amount, cleaner_pay_source: "auto", cleaner_pay_note: lastNote })
+        .eq("id", bookingId);
+      if (payErr) {
+        console.error("[dispatch] cleaner pay not stored (run migrations/2026-10-08-cleaner-pay.sql):", payErr.message);
+        payAmount = null; // don't text a number the system didn't record
+      }
+    } else if (slot === "second" && kind !== "reclean") {
       // The table only splits re-cleans. Any other 2-person job is priced by hand.
       payNeedsOwner = true;
     } else {
@@ -363,8 +385,8 @@ View: ${siteUrl}/cleaner/${cleaner.portal_token}`;
     paySource: manualPay ? "manual" : payAmount != null ? "auto" : null,
     payByHand: manualPay && payAmount == null,
     payHidden,
-    payNote: pay ? payNote(pay) : null,
-    payWarnings: pay ? [...pay.warnings, ...pay.assumptions] : [],
+    payNote: pay ? payNote(pay) : lastNote,
+    payWarnings: pay ? [...pay.warnings, ...pay.assumptions] : lastWarnings,
     payNeedsOwner,
   });
 }

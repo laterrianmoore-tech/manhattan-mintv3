@@ -40,7 +40,7 @@ type Booking = {
   };
 };
 
-export type SuggestedPay = { amount: number; note: string; warnings: string[] };
+export type SuggestedPay = { amount: number; note: string; warnings: string[]; basis?: "last" | "table" };
 
 // Payment state at a glance: the card hold is placed at booking (or the day
 // before) and captured at Job Complete.
@@ -313,7 +313,7 @@ export default function DispatchRow({
               title={manualPay ? booking.cleaner_pay_note ?? "Set by you" : suggestedPay?.note ?? "Pay table"}
             >
               pay ${payShown}
-              <span className="font-normal text-gray-400"> {manualPay ? (booking.cleaner_pay_hidden ? "set by you · not on the text" : "set by you") : "table"}</span>
+              <span className="font-normal text-gray-400"> {manualPay ? (booking.cleaner_pay_hidden ? "set by you · not on the text" : "set by you") : suggestedPay?.basis === "last" ? "last visit" : "table"}</span>
             </span>
           </>
         )}
@@ -355,6 +355,7 @@ export default function DispatchRow({
           initialAmount={manualPay ? booking.cleaner_pay ?? null : null}
           initialHidden={booking.cleaner_pay_hidden === true}
           suggested={suggestedPay?.amount ?? null}
+          suggestedLabel={suggestedPay?.basis === "last" ? "Last visit" : "Table rate"}
           onDone={(message) => {
             setEditingPay(false);
             setScheduleNotice(message);
