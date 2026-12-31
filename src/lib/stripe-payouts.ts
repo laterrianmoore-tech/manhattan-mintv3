@@ -31,9 +31,24 @@ type Job = {
   second_cleaner_id: string | null;
   cleaner_pay: number | null;
   cleaner_paid_at: string | null;
+  cleaner_payout_ref: string | null;
   second_cleaner_pay: number | null;
   second_cleaner_paid_at: string | null;
+  second_cleaner_payout_ref: string | null;
 };
+
+/**
+ * A job the owner paid some other way (Zelle, cash, his own account) and
+ * stamped by hand with a note saying so. It never took money out of a Stripe
+ * transfer, so it must not use one up: on 2026-12-11 two Zelle-paid jobs ($138)
+ * were counted against Erika's transfers and every payout after that looked
+ * short, leaving jobs she had been paid for showing as owed.
+ */
+export function paidOutsideStripe(paidAt: string | null, ref: string | null): boolean {
+  if (!paidAt || !ref) return false;
+  const r = ref.trim();
+  return r !== "" && !r.startsWith("tr_") && !/^stripe transfer/i.test(r);
+}
 
 export type Transfer = { id: string; created: string; amount: number; destination: string };
 
@@ -83,9 +98,10 @@ export async function reconcileCleanerPayouts(): Promise<ReconcileResult> {
 
     // Jobs that can consume a transfer: completed, pay set, and either still
     // owed or paid inside the matching window (those already consumed money).
+    // Jobs paid outside Stripe are left out: they used no transfer money.
     const { data: rows, error } = await supabaseAdmin
       .from("bookings")
-      .select("id, service_date, completed_at, assigned_cleaner_id, second_cleaner_id, cleaner_pay, cleaner_paid_at, second_cleaner_pay, second_cleaner_paid_at")
+      .select("id, service_date, completed_at, assigned_cleaner_id, second_cleaner_id, cleaner_pay, cleaner_paid_at, cleaner_payout_ref, second_cleaner_pay, second_cleaner_paid_at, second_cleaner_payout_ref")
       .eq("status", "completed")
       .gte("service_date", "2026-08-01")
       .order("service_date", { ascending: true });
@@ -95,10 +111,10 @@ export async function reconcileCleanerPayouts(): Promise<ReconcileResult> {
     const slots: Slot[] = [];
     for (const j of (rows ?? []) as Job[]) {
       const doneAt = j.completed_at ?? `${j.service_date}T23:59:59Z`;
-      if (j.assigned_cleaner_id && j.cleaner_pay != null && (!j.cleaner_paid_at || j.cleaner_paid_at >= PAYOUT_MATCH_SINCE)) {
+      if (j.assigned_cleaner_id && j.cleaner_pay != null && (!j.cleaner_paid_at || j.cleaner_paid_at >= PAYOUT_MATCH_SINCE) && !paidOutsideStripe(j.cleaner_paid_at, j.cleaner_payout_ref)) {
         slots.push({ job: j, slot: "primary", cleanerId: j.assigned_cleaner_id, pay: j.cleaner_pay, paidAt: j.cleaner_paid_at, doneAt });
       }
-      if (j.second_cleaner_id && j.second_cleaner_pay != null && (!j.second_cleaner_paid_at || j.second_cleaner_paid_at >= PAYOUT_MATCH_SINCE)) {
+      if (j.second_cleaner_id && j.second_cleaner_pay != null && (!j.second_cleaner_paid_at || j.second_cleaner_paid_at >= PAYOUT_MATCH_SINCE) && !paidOutsideStripe(j.second_cleaner_paid_at, j.second_cleaner_payout_ref)) {
         slots.push({ job: j, slot: "second", cleanerId: j.second_cleaner_id, pay: j.second_cleaner_pay, paidAt: j.second_cleaner_paid_at, doneAt });
       }
     }
