@@ -10,6 +10,7 @@ import { accountUrl, cardUrl } from "@/lib/manage-token";
 import { isTaxableBooking, quoteTax, taxMetadata } from "@/lib/stripe-tax";
 import { SEASONAL_PROMOS, promoByCode, promoStatus } from "@/lib/promo";
 import { isBlockedCustomer } from "@/lib/blocked-customers";
+import { leadSourceValue, leadSourceLabel } from "@/lib/lead-source";
 import { attributeBooking, attributeCustomer, getBrokerPartner, looksLikeBrokerCode } from "@/lib/brokers";
 
 export const maxDuration = 30;
@@ -32,6 +33,9 @@ type SubmittedBooking = {
   entryMethod?: string;
   hasPets?: "" | "yes" | "no";
   petDetails?: string;
+  /** "How did you hear about us?" key from src/lib/lead-source.ts, plus their words for Other. */
+  leadSource?: string;
+  leadSourceOther?: string;
   cleaningNotes: string;
   couponCode: string;
   paymentMethod?: "card";
@@ -149,6 +153,9 @@ export async function POST(req: Request) {
     if (body.hasPets !== "yes" && body.hasPets !== "no") {
       return NextResponse.json({ error: "Please tell us whether there are any pets in the home." }, { status: 400 });
     }
+    // The quote form requires this answer (2026-12-31). It is not enforced here,
+    // so a page loaded before the deploy, without the question, can still book.
+    const leadSource = leadSourceValue(body.leadSource || "", body.leadSourceOther);
     const petDetails = (body.petDetails || "").trim();
     if (body.hasPets === "yes" && !petDetails) {
       return NextResponse.json({ error: "Please tell us what pets you have." }, { status: 400 });
@@ -569,6 +576,12 @@ export async function POST(req: Request) {
         } else {
           supabaseBookingId = booking.id;
           console.log("Supabase booking saved:", supabaseBookingId);
+          // Lead source, written after the insert so a database that has not run
+          // the 2026-12-31 migration still saves the booking.
+          if (leadSource) {
+            const { error: sourceError } = await supabaseAdmin.from("bookings").update({ lead_source: leadSource } as never).eq("id", booking.id);
+            if (sourceError) console.error("[submit] lead_source not saved:", sourceError.message);
+          }
           // Broker attribution, written after the insert so a database that
           // hasn't run the 2026-10-30 migration still saves the booking.
           if (brokerPartner) {
@@ -606,6 +619,7 @@ export async function POST(req: Request) {
       `${body.hasPets === "yes" ? "🐾 " : ""}${petsLine}`,
       `Cleaning Notes: ${body.cleaningNotes || "-"}`,
       `Coupon: ${body.couponCode || "None"}`,
+      `Heard about us: ${leadSourceLabel(leadSource)}`,
       ...(brokerPartner ? [`Referred by: ${brokerPartner.name} (broker code ${brokerPartner.code}, fee on completion)`] : []),
       `Payment Method: card`,
       `Card On File: ${hasCardOnFile ? "Yes" : "NO — setup link sent"}`,
@@ -673,7 +687,7 @@ export async function POST(req: Request) {
             ownerPhones.map((phone) =>
               sendSms({
                 to: phone,
-                body: `NEW BOOKING${hasCardOnFile ? (holdId ? " (hold ✓)" : " (⚠️ NO HOLD)") : " (NO CARD!)"}: ${fullName}, ${body.serviceDate}, ${serviceLabel}, $${body.pricing.total}${tax && tax.taxCents > 0 ? ` + $${taxDollars.toFixed(2)} tax` : ""}, ${fullAddress}. Ph: ${body.phone}${brokerPartner ? ` Referred by ${brokerPartner.name} (${brokerPartner.code}).` : ""}`,
+                body: `NEW BOOKING${hasCardOnFile ? (holdId ? " (hold ✓)" : " (⚠️ NO HOLD)") : " (NO CARD!)"}: ${fullName}, ${body.serviceDate}, ${serviceLabel}, $${body.pricing.total}${tax && tax.taxCents > 0 ? ` + $${taxDollars.toFixed(2)} tax` : ""}, ${fullAddress}. Ph: ${body.phone}. Heard via: ${leadSourceLabel(leadSource)}.${brokerPartner ? ` Referred by ${brokerPartner.name} (${brokerPartner.code}).` : ""}`,
                 bookingId: supabaseBookingId ?? null,
                 cleanerId: null,
                 recipientType: "customer",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { LEAD_SOURCES } from "@/lib/lead-source";
 import Link from "next/link";
 import { Sparkles, Truck, Boxes, PanelsTopLeft, Refrigerator, FolderKanban, Shirt, ShieldCheck } from "lucide-react";
 import { loadStripe } from "@stripe/stripe-js";
@@ -68,6 +69,8 @@ type BookingFormState = {
   entryMethod: "" | "home" | "doorman" | "code" | "key" | "other";
   hasPets: "" | "yes" | "no";
   petDetails: string;
+  leadSource: string;
+  leadSourceOther: string;
   cleaningNotes: string;
   couponCode: string;
   termsAccepted: boolean;
@@ -258,6 +261,8 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
     entryMethod: "",
     hasPets: "",
     petDetails: "",
+    leadSource: "",
+    leadSourceOther: "",
     cleaningNotes: "",
     couponCode: "",
     termsAccepted: false,
@@ -450,6 +455,11 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
 
     if (ENTRY_NEEDS_DETAILS.includes(form.entryMethod) && !form.accessNotes.trim()) {
       setError("Please add the entry details your cleaner will need (code, key location, or steps to get in).");
+      return;
+    }
+
+    if (!form.leadSource) {
+      setError("Please tell us how you heard about us.");
       return;
     }
 
@@ -828,6 +838,24 @@ function QuoteForm({ stripeReady, stripe, elements }: QuoteFormProps) {
                   </label>
                 )}
               </fieldset>
+
+              <div style={{ marginTop: ".85rem", display: "grid", gap: ".6rem" }}>
+                <label style={{ display: "grid", gap: ".4rem" }}>
+                  <span style={{ fontSize: ".88rem", fontWeight: 600 }}>How did you hear about us? <span style={{ color: "#c0392b" }}>*</span></span>
+                  <select required value={form.leadSource} onChange={(e) => { setField("leadSource", e.target.value); if (e.target.value !== "other") setField("leadSourceOther", ""); }} style={{ ...fieldStyle, color: form.leadSource ? undefined : "#888" }}>
+                    <option value="" disabled>Choose one</option>
+                    {LEAD_SOURCES.map((s) => (
+                      <option key={s.key} value={s.key} style={{ color: "#111" }}>{s.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {form.leadSource === "other" && (
+                  <label style={{ display: "grid", gap: ".3rem" }}>
+                    <span style={{ fontSize: ".75rem", color: "#666" }}>Where was that? (optional)</span>
+                    <input maxLength={120} placeholder="e.g. a flyer in my lobby" value={form.leadSourceOther} onChange={(e) => setField("leadSourceOther", e.target.value)} style={fieldStyle} />
+                  </label>
+                )}
+              </div>
 
               <div style={{ marginTop: ".75rem", display: "grid", gap: ".75rem" }}>
                 <label style={{ display: "grid", gap: ".3rem" }}>

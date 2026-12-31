@@ -6,6 +6,7 @@ import ScheduleEditor from "./ScheduleEditor";
 import PriceEditor from "./PriceEditor";
 import PayEditor from "./PayEditor";
 import NotesLink from "./NotesLink";
+import SourcePicker from "./SourcePicker";
 import { STATUS_ORDER, type CleanerDayStatus } from "@/lib/availability";
 
 type Cleaner = {
@@ -22,6 +23,8 @@ type Booking = {
   service_date: string;
   service_summary: string;
   cleaning_notes?: string | null;
+  /** Where the customer came from (2026-12-31); undefined before the migration. */
+  lead_source?: string | null;
   bedrooms: number;
   preferred_time_ranges: string[] | null;
   pricing_total: number;
@@ -332,6 +335,8 @@ export default function DispatchRow({
         )}
       </div>
       <NotesLink notes={booking.cleaning_notes} />
+
+      <SourcePicker bookingId={booking.id} source={booking.lead_source} />
       {cleanerStatus && (
         <p className="text-xs">
           {freeNames.length ? (

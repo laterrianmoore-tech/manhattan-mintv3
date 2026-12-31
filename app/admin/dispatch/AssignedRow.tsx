@@ -6,6 +6,7 @@ import ScheduleEditor from "./ScheduleEditor";
 import PriceEditor from "./PriceEditor";
 import PayEditor from "./PayEditor";
 import NotesLink from "./NotesLink";
+import SourcePicker from "./SourcePicker";
 
 type Cleaner = {
   id: string;
@@ -18,6 +19,8 @@ type Booking = {
   service_date: string;
   service_summary: string;
   cleaning_notes?: string | null;
+  /** Where the customer came from (2026-12-31); undefined before the migration. */
+  lead_source?: string | null;
   status: string;
   assigned_cleaner_id: string;
   second_cleaner_id: string | null;
@@ -342,6 +345,8 @@ export default function AssignedRow({
             <HoldBadge booking={booking} />
           </div>
           <NotesLink notes={booking.cleaning_notes} />
+
+          <SourcePicker bookingId={booking.id} source={booking.lead_source} />
         </div>
         <div className="flex items-center gap-2 shrink-0 ml-4">
           {cleanerName && (
