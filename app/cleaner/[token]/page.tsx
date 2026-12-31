@@ -2,6 +2,8 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { finishLocked, finishLockNote, onTheWayOpensAt, windowOpensHour } from "@/lib/tap-guards";
 import JobActions from "./JobActions";
 import PhotoUploader from "./PhotoUploader";
+import WeekConfirm from "./WeekConfirm";
+import { isDayKey, mondayOf, nextMonday, weekDates, type DayKey } from "@/lib/cleaner-week";
 import { emptyCounts, isPhotoKind, type PhotoCounts } from "@/lib/job-photos";
 
 export const dynamic = "force-dynamic";
@@ -126,11 +128,53 @@ export default async function CleanerPortal({ params }: Props) {
   const noJobs =
     todayJobs.length === 0 && upcomingJobs.length === 0 && completedJobs.length === 0;
 
+  // "Your week" panel (2026-12-31). It appears once the Sunday text has gone
+  // out (or she has already confirmed): next week if there is a row for it,
+  // otherwise the week in progress. No cleaner_weeks table, no panel.
+  let week: { weekStart: string; confirmedAt: string | null; free: DayKey[]; note: string } | null = null;
+  {
+    const starts = [nextMonday(today), mondayOf(today)];
+    const { data: weekRows } = await supabaseAdmin
+      .from("cleaner_weeks" as never)
+      .select("week_start, text_sent_at, confirmed_at, free_days, note")
+      .eq("cleaner_id", cleaner.id)
+      .in("week_start", starts);
+    const rows = (weekRows ?? []) as unknown as Array<{ week_start: string; confirmed_at: string | null; free_days: string[] | null; note: string | null }>;
+    const row = starts.map((s) => rows.find((r) => r.week_start === s)).find(Boolean);
+    if (row) {
+      let free = (row.free_days ?? []).filter(isDayKey);
+      if (!row.confirmed_at) {
+        // Not confirmed yet: start from her usual days when they are on file.
+        const { data: usual } = await supabaseAdmin.from("cleaners").select("available_days" as never).eq("id", cleaner.id).maybeSingle();
+        free = (((usual as unknown as { available_days?: string[] | null } | null)?.available_days ?? []) as string[]).filter(isDayKey);
+      }
+      week = { weekStart: row.week_start, confirmedAt: row.confirmed_at, free, note: row.note ?? "" };
+    }
+  }
+  const weekDays = week
+    ? weekDates(week.weekStart).map((d) => ({
+        ...d,
+        jobs: bookings.filter((b) => b.service_date === d.date && b.status !== "cancelled").length,
+      }))
+    : [];
+
   return (
     <div className="max-w-lg mx-auto px-4 py-6 pb-16">
       <h1 className="text-2xl font-semibold mb-6" style={{ color: "#085041" }}>
         Hi {cleaner.first_name} — your jobs
       </h1>
+
+      {week && (
+        <WeekConfirm
+          key={week.weekStart}
+          token={token}
+          weekStart={week.weekStart}
+          days={weekDays}
+          initialFree={week.free}
+          confirmedAt={week.confirmedAt}
+          initialNote={week.note}
+        />
+      )}
 
       {todayJobs.length > 0 && (
         <section className="mb-8">

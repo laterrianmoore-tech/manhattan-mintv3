@@ -4,6 +4,8 @@ import AdminLoginForm from "./AdminLoginForm";
 import DispatchRow from "./DispatchRow";
 import AssignedRow from "./AssignedRow";
 import WeekBoard from "./WeekBoard";
+import WeekConfirmStrip, { type WeekConfirmRow } from "./WeekConfirmStrip";
+import { mondayOf, nextMonday } from "@/lib/cleaner-week";
 import ReviewActions, { type ReviewActionRow } from "./ReviewActions";
 import { fetchGoogleRating } from "@/lib/google-rating";
 import { classifyJob, computeCleanerPay, payNote } from "@/lib/cleaner-pay";
@@ -211,6 +213,18 @@ export default async function DispatchPage({
   }));
   const receivedThisMonth = receivedQuery.count ?? 0;
 
+  // Sunday week text confirmations: next week once it has rows, else this week.
+  // A database without cleaner_weeks returns an error and the strip stays hidden.
+  const confirmStarts = [nextMonday(today), mondayOf(today)];
+  const { data: weekConfirmData } = await supabaseAdmin
+    .from("cleaner_weeks" as never)
+    .select("cleaner_id, week_start, text_sent_at, confirmed_at, free_days, note")
+    .in("week_start", confirmStarts);
+  const allConfirmRows = (weekConfirmData ?? []) as unknown as WeekConfirmRow[];
+  const confirmWeek = confirmStarts.find((s) => allConfirmRows.some((r) => r.week_start === s)) ?? null;
+  const confirmRows = allConfirmRows.filter((r) => r.week_start === confirmWeek);
+  const confirmNames = new Map<string, string>(cleaners.map((c: any) => [c.id, c.first_name]));
+
   return (
     <div className="max-w-5xl mx-auto px-4 py-8">
       <div className="flex items-baseline justify-between mb-8">
@@ -234,11 +248,9 @@ export default async function DispatchPage({
         </div>
       </div>
 
-      {/* Unassigned jobs */}
-      <section className="mb-10">
-        <div className="flex items-center gap-2 mb-4">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-700">
-            Unassigned Jobs
+      {/* Sunday week text: who has confirmed (2026-12-31) */}
+      {confirmWeek && <WeekConfirmStrip weekStart={confirmWeek} rows={confirmRows} names={confirmNames} />}
+
       {/* Who's free this week */}
       <WeekBoard
         days={boardDays}
@@ -249,6 +261,11 @@ export default async function DispatchPage({
         weekOffset={weekOffset}
       />
 
+      {/* Unassigned jobs */}
+      <section className="mb-10">
+        <div className="flex items-center gap-2 mb-4">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-700">
+            Unassigned Jobs
           </h2>
           {(unassigned?.length ?? 0) > 0 && (
             <span
