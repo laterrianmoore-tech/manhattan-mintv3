@@ -1,6 +1,8 @@
 import { supabaseAdmin } from "@/lib/supabase";
 import { finishLocked, finishLockNote, onTheWayOpensAt, windowOpensHour } from "@/lib/tap-guards";
 import JobActions from "./JobActions";
+import PhotoUploader from "./PhotoUploader";
+import { emptyCounts, isPhotoKind, type PhotoCounts } from "@/lib/job-photos";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +72,27 @@ export default async function CleanerPortal({ params }: Props) {
     return { ...b, teammate_first_name: teammate?.first_name ?? null, my_pay: myPay };
   });
 
+  // Photo counts per job (2026-12-31). A database without the job_photos table
+  // returns an error here, and the portal then shows no photo buttons at all.
+  const photoCounts = new Map<string, PhotoCounts>();
+  let photosEnabled = false;
+  if (bookings.length) {
+    const { data: photoRows, error: photoError } = await supabaseAdmin
+      .from("job_photos" as never)
+      .select("booking_id, kind")
+      .in("booking_id", bookings.map((b) => b.id));
+    photosEnabled = !photoError;
+    for (const r of (photoRows ?? []) as unknown as Array<{ booking_id: string; kind: string }>) {
+      if (!isPhotoKind(r.kind)) continue;
+      const c = photoCounts.get(r.booking_id) ?? emptyCounts();
+      c[r.kind] += 1;
+      photoCounts.set(r.booking_id, c);
+    }
+  }
+  const countsFor = (id: string) => photoCounts.get(id) ?? emptyCounts();
+  // After photos can still be added for two days after Mark complete.
+  const photoCutoff = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+
   const isOpen = (b: (typeof bookings)[number]) =>
     !["completed", "cancelled"].includes(b.status ?? "");
   const isStarted = (b: (typeof bookings)[number]) => !!(b.on_the_way_at || b.arrived_at);
@@ -125,6 +148,7 @@ export default async function CleanerPortal({ params }: Props) {
                 token={token}
                 isFuture={false}
                 blockedBy={activeJob && activeJob.id !== b.id && !isParked(b) ? (activeJob.customers as any)?.first_name ?? "the current job" : null}
+                photoCounts={photosEnabled ? countsFor(b.id) : null}
               />
             ))}
           </div>
@@ -156,16 +180,18 @@ export default async function CleanerPortal({ params }: Props) {
             {completedJobs.map((b) => {
               const customer = b.customers as any;
               return (
-                <div
-                  key={b.id}
-                  className="flex justify-between items-center py-2.5 px-4 rounded-xl bg-gray-50 text-sm text-gray-500"
-                >
-                  <span>
-                    {customer?.first_name} &middot; {customer?.address}
-                  </span>
-                  <span className="text-gray-400 text-xs ml-4 shrink-0">
-                    {formatDate(b.service_date)}
-                  </span>
+                <div key={b.id} className="py-2.5 px-4 rounded-xl bg-gray-50 text-sm text-gray-500">
+                  <div className="flex justify-between items-center">
+                    <span>
+                      {customer?.first_name} &middot; {customer?.address}
+                    </span>
+                    <span className="text-gray-400 text-xs ml-4 shrink-0">
+                      {formatDate(b.service_date)}
+                    </span>
+                  </div>
+                  {photosEnabled && b.completed_at! > photoCutoff && (
+                    <PhotoUploader token={token} bookingId={b.id} initialCounts={countsFor(b.id)} compact />
+                  )}
                 </div>
               );
             })}
@@ -183,12 +209,15 @@ function JobCard({
   token,
   isFuture,
   blockedBy = null,
+  photoCounts = null,
 }: {
   booking: any;
   token: string;
   isFuture: boolean;
   /** First name on the job that must be marked complete before this one gets buttons. */
   blockedBy?: string | null;
+  /** Photo counts for this job; null hides the photo buttons (no job_photos table yet). */
+  photoCounts?: PhotoCounts | null;
 }) {
   const customer = booking.customers as any;
   const timeRange = Array.isArray(booking.preferred_time_ranges)
@@ -264,6 +293,10 @@ function JobCard({
         isFuture={isFuture}
         finishLockNote={finishLockNote(booking.cleaning_notes)}
       />
+      )}
+
+      {photoCounts && !blockedBy && booking.arrived_at && (
+        <PhotoUploader token={token} bookingId={booking.id} initialCounts={photoCounts} />
       )}
     </div>
   );
